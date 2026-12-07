@@ -1552,6 +1552,7 @@ const ABS = [
   {c:'BA-W',  l:'BA-W – Bezahlte Absenz (ganze Woche)'},
   {c:'FE',    l:'FE – Ferien (ganzer Tag)'},
   {c:'FE-W',  l:'FE-W – Ferien (ganze Woche)'},
+  {c:'INFO',  l:'INFO – Information'},
   {c:'KR',    l:'KR – Krank (ganzer Tag)'},
   {c:'KR-VM', l:'KR-VM – Krank (Vormittag)'},
   {c:'KR-NM', l:'KR-NM – Krank (Nachmittag)'},
@@ -1574,8 +1575,11 @@ const ABS = [
 // SOFT_ABS(_SET): Teilnehmer (teilweise) anwesend – inkl. ZS (nur zu spät). Werkstatt-Einteilung
 //   des freien Halbtags bleibt möglich. HALF_ABS(_SET): echte Halbtags-Absenz (4h) OHNE ZS.
 //   HALF_ABS_BASE: 'UA-VM' → 'UA' usw. (Kurzanzeige der betroffenen Halbtags-Absenz).
-const SOFT_ABS = ['ZS','UA-VM','UA-NM','KR-VM','KR-NM','BA-VM','BA-NM','UN-VM','UN-NM'];
+const SOFT_ABS = ['ZS','INFO','UA-VM','UA-NM','KR-VM','KR-NM','BA-VM','BA-NM','UN-VM','UN-NM'];
 const SOFT_ABS_SET = new Set(SOFT_ABS);
+// PRESENT_ABS: TN ist ganz anwesend, Code ist nur ein Hinweis (keine Absenz-Stunden,
+//   Werkstatt-Einteilung VM+NM bleibt). ZS = zu spät, INFO = Information (kein eCase).
+const PRESENT_ABS = new Set(['ZS','INFO']);
 const HALF_ABS = ['UA-VM','UA-NM','KR-VM','KR-NM','BA-VM','BA-NM','UN-VM','UN-NM'];
 const HALF_ABS_SET = new Set(HALF_ABS);
 const HALF_ABS_BASE = Object.fromEntries(HALF_ABS.map(c=>[c,c.split('-')[0]]));
@@ -1586,7 +1590,7 @@ const AUTO_BEM = {
   FE:'Ferien','FE-W':'Ferien ganze Woche',KR:'Krank','KR-VM':'Krank Vormittag','KR-NM':'Krank Nachmittag','KR-W':'Krank ganze Woche',
   UN:'Unfall','UN-VM':'Unfall Vormittag','UN-NM':'Unfall Nachmittag','UN-W':'Unfall ganze Woche',
   UA:'Unbezahlte Absenz','UA-VM':'Unbezahlte Absenz Vormittag','UA-NM':'Unbezahlte Absenz Nachmittag','UA-W':'Unbezahlte Absenz ganze Woche',
-  MI:'Militär/Zivilschutz',SL:'Schnupperlehre',
+  MI:'Militär/Zivilschutz',SL:'Schnupperlehre',INFO:'Information',
 };
 
 // Schule-Code – zentrale Quelle für Bildschirm + PDF
@@ -1976,8 +1980,9 @@ function schultagAktiv(s, date){
 function isSchnuppertag(pl){ return !!pl && pl.abwesenheit==='SL' && !pl.sw; }
 
 // Absenz-Codes OHNE eCase-Pflicht: halbtags UA/KR/UN (TN bleibt teilweise da),
-// PA (Praktikum) und SL (Schnupperlehre/-tag). ZS sowie BA-VM/BA-NM sind eCase-pflichtig.
-const NO_ECASE = ['UA-VM','UA-NM','KR-VM','KR-NM','UN-VM','UN-NM','PA','SL'];
+// PA (Praktikum), SL (Schnupperlehre/-tag) und INFO (Information, TN anwesend).
+// ZS sowie BA-VM/BA-NM sind eCase-pflichtig.
+const NO_ECASE = ['UA-VM','UA-NM','KR-VM','KR-NM','UN-VM','UN-NM','PA','SL','INFO'];
 
 // EINZIGE Quelle der Wahrheit: Ist für diesen (Plan, TN, Tag) ein eCase-Eintrag offen?
 // Wird SOWOHL vom Wochenplan-Badge ALS AUCH von der Monatsübersicht verwendet, damit
@@ -2050,7 +2055,7 @@ function neoCountForDay(p, d){
   const isKRvm=rawAbs==='KR-VM', isKRnm=rawAbs==='KR-NM';
   const isBAvm=rawAbs==='BA-VM', isBAnm=rawAbs==='BA-NM';
   const isUNvm=rawAbs==='UN-VM', isUNnm=rawAbs==='UN-NM';
-  const effAbs=(rawAbs==='ZS'||isUAvm||isUAnm||isKRvm||isKRnm||isBAvm||isBAnm||isUNvm||isUNnm)?'':rawAbs;
+  const effAbs=(PRESENT_ABS.has(rawAbs)||isUAvm||isUAnm||isKRvm||isKRnm||isBAvm||isBAnm||isUNvm||isUNnm)?'':rawAbs;
   if(effAbs) return 0;                              // Ganztags-Absenz
   if(plan.sw==='S.LW'||plan.sw==='S.EX') return 0;  // Schnupperwoche
   const vmNeo = !(isUAvm||isKRvm||isBAvm||isUNvm) && !blk.vmB && plan.vm==='Neophyten';
@@ -2166,8 +2171,8 @@ function renderDayPlan(){
 
   let rows='';
   active.forEach(p=>{
-    const plan  = getPlan(curDay,p.id);
     const blk   = getBlocks(p,date);
+    const plan  = slotPlan(getPlan(curDay,p.id),blk);
     const absCode = plan.abwesenheit||'';
     // ZS (Zu spät) und TZ (Teilzeit): TN ist trotzdem (teilweise) da → Einteilung bleibt möglich
     // UA-VM / UA-NM: nur halbtags absent, jeweiliger Slot gesperrt, anderer bleibt planbar
@@ -2215,9 +2220,11 @@ function renderDayPlan(){
       : buildWsCell(pid,'vm',plan.vm||'');
 
     // NM cell – absence has priority over block and workshop
+    // Schule schlägt Sport: auf einem geplanten Schul-Nachmittag gibt es keine Sport-Option.
+    const nmSchool = blk.nmB && SCHOOL_TYPES.includes(blk.nmL);
     const nmCell = nmAbsent
       ? buildAbsCell(absCode)
-      : nmEditable ? buildWsCell(pid,'nm',plan.nm||blk.nmL)
+      : nmEditable ? buildWsCell(pid,'nm',plan.nm||blk.nmL,nmSchool)
       : blk.nmB ? buildBlockedCell(blk.nmL, blk.nmL==='Sport'?'sport':'school')
       : buildWsCell(pid,'nm',plan.nm||'');
 
@@ -2239,8 +2246,9 @@ function renderDayPlan(){
     </div>`;
 
     // eCase
-    // jede Abwesenheit (inkl. ZS) braucht eCase-Eintrag – ausser SL (Schnupperlehre/-tag) und PA (Praktikum): kein eCase
-    const needEC=absCode!=='' && absCode!=='SL' && absCode!=='PA' && !isSchnuppertag(plan);
+    // jede Abwesenheit (inkl. ZS) braucht eCase-Eintrag – ausser SL (Schnupperlehre/-tag), PA (Praktikum)
+    // und INFO (Information, TN anwesend): kein eCase
+    const needEC=absCode!=='' && absCode!=='SL' && absCode!=='PA' && absCode!=='INFO' && !isSchnuppertag(plan);
     const ecDone=plan.ecaseEntered||false;
     let ecCell;
     if(!needEC){
@@ -2362,7 +2370,7 @@ function buildBlockedCell(label, type){
   return `<div class="blocked ${cls}">${txt}</div>`;
 }
 
-function buildWsCell(pid, slot, val){
+function buildWsCell(pid, slot, val, noSport){
   // Individueller Freitext-Code ("Anders"). Schul-/Sport-/Standard-Codes zählen nicht dazu.
   const isCustom = isIndivWs(val);
   const extra    = isCustom ? `<input class="ws-custom" value="${esc(val)}" placeholder="Individuell (z. B. CMBB)"
@@ -2371,7 +2379,7 @@ function buildWsCell(pid, slot, val){
     <select class="ws-sel"  onchange="onWsCh(this,'${esc(pid)}','${slot}')">
       <option value="">–</option>
       ${WS.map(w=>`<option${val===w?' selected':''}>${w}</option>`).join('')}
-      ${slot==='nm'?`<option value="Sport"${val==='Sport'?' selected':''}>Sport</option>`:''}
+      ${slot==='nm'&&!noSport?`<option value="Sport"${val==='Sport'?' selected':''}>Sport</option>`:''}
       <optgroup label="Schule">
         ${SCHOOL_TYPES.map(s=>`<option value="${s}"${val===s?' selected':''}>${BLK_LABEL[s]||s}</option>`).join('')}
       </optgroup>
@@ -2951,15 +2959,15 @@ function renderMonthly(){
       const dstr=ds(d);
       // Tag ausserhalb des Einsatzzeitraums (vor Eintritt / nach Austritt) → «X»
       if(!isActiveOnDay(p,d)){tds+=`<td colspan="2" class="c-off mo-x${sep}">X</td>`;return;}
-      const plan=getPlan(dstr,p.id);
       const blk=getBlocks(p,d);
+      const plan=slotPlan(getPlan(dstr,p.id),blk);
       const rawAbs=plan.abwesenheit||'';
       const isUAvm=rawAbs==='UA-VM', isUAnm=rawAbs==='UA-NM';
       const isKRvm=rawAbs==='KR-VM', isKRnm=rawAbs==='KR-NM';
       const isBAvm=rawAbs==='BA-VM', isBAnm=rawAbs==='BA-NM';
       const isUNvm=rawAbs==='UN-VM', isUNnm=rawAbs==='UN-NM';
-      // Full-day absence (not ZS, not half-day codes)
-      const effAbs=(rawAbs==='ZS'||isUAvm||isUAnm||isKRvm||isKRnm||isBAvm||isBAnm||isUNvm||isUNnm)?'':rawAbs;
+      // Full-day absence (not ZS/INFO, not half-day codes)
+      const effAbs=(PRESENT_ABS.has(rawAbs)||isUAvm||isUAnm||isKRvm||isKRnm||isBAvm||isBAnm||isUNvm||isUNnm)?'':rawAbs;
       if(effAbs){
         abs++;
         tds+=`<td colspan="2" class="moc-abs${sep}">${effAbs}</td>`;return;
@@ -3166,6 +3174,13 @@ function isSchulferien(date){
 }
 // Werkstatt-Wert = belegt, aber kein Schul-Code.
 function isWorkshopVal(v){ return !!v && !SCHOOL_TYPES.includes(v); }
+// Schule schlägt Sport: Ein gespeichertes «Sport» im NM-Slot übersteuert keinen geplanten
+// Schul-Nachmittag (FöA, DAZ, DK, IKPC, S). Gibt eine Kopie des Plans zurück, in der nm
+// dann leer ist → der Schulblock gilt. Nur Lesen, die gespeicherten Daten bleiben unverändert.
+function slotPlan(plan, blk){
+  if(plan&&plan.nm==='Sport'&&blk&&blk.nmB&&SCHOOL_TYPES.includes(blk.nmL)) return {...plan, nm:''};
+  return plan;
+}
 // Individueller Werkstatt-Code = Freitext-Werkstatt ("Anders"): kein Standard-Code, kein Sport, keine Schule.
 function isIndivWs(v){ return isWorkshopVal(v) && !WS.includes(v) && v!=='Sport'; }
 // Bildschirm-Monatsübersicht: individuelle Codes auf 3 Grossbuchstaben kürzen, sonst Standard-Kürzel.
@@ -3186,12 +3201,13 @@ function getRptRows(p,year,month){
       return{tag:d.getDate(),dow:WD[d.getDay()],az:'',as:'8',ac:'BA',bem:holidays[dstr],
         ecDone:true,dstr,we:false,inactive:false};
     }
-    const plan=getPlan(dstr,p.id);
     const blk=getBlocks(p,d);
+    const plan=slotPlan(getPlan(dstr,p.id),blk);
     const absTxt=plan.abwesenheitText||'';
     let az='',as='',ac='',bem='',isSchoolDay=false;
     const rawAbs=plan.abwesenheit||'';
-    const isZS=rawAbs==='ZS';
+    // ZS (zu spät) / INFO (Information): TN anwesend → wie ohne Absenz rechnen
+    const isZS=PRESENT_ABS.has(rawAbs);
     const isPA=rawAbs==='PA';
     const isHalfAbs=HALF_ABS_SET.has(rawAbs);
     const effAbs=(isZS||isPA||isHalfAbs)?'':rawAbs;
@@ -3240,6 +3256,8 @@ function getRptRows(p,year,month){
     }
     // Individueller ("Anders")-Werkstatt-Code wird wie jeder Standard-Werkstattcode behandelt:
     // VM = 4h, NM = 4h, ganzer Tag = 8h (siehe az oben) – sein Freitext erscheint NICHT in der Bemerkung.
+    // INFO (Information): keine Absenz, nur Hinweis in den Bemerkungen
+    if(rawAbs==='INFO') bem=bem?bem+' · '+AUTO_BEM.INFO:AUTO_BEM.INFO;
     // Manuelle Abwesenheits-Bemerkung hat immer Vorrang / wird immer angehängt
     if(absTxt) bem=absTxt+(bem&&bem!==absTxt?' · '+bem:'');
     return{tag:d.getDate(),dow:WD[d.getDay()],az,as,ac,bem,school:isSchoolDay,
@@ -3690,8 +3708,8 @@ function countPersonStats(p,startDate,endDate){
       stats.ba+=1;
     } else if(!isWE(d)&&_afterVon&&(_inRange||_plannedDay)&&!holiSet[_dstr]){
       const dstr=_dstr;
-      const plan=getPlan(dstr,p.id);
       const blk=getBlocks(p,d);
+      const plan=slotPlan(getPlan(dstr,p.id),blk);
       const rawAbs=plan.abwesenheit||'';
 
       // Abwesenheiten (in Tagen): ganzer Tag = 1, Vormittag/Nachmittag = 0.5,
@@ -3943,10 +3961,10 @@ function genWeekPDF(){
     const row=[`${p.vorname} ${p.nachname}`,JC_LBL[p.jobCoach]||'',JC_LBL[bwJC]||''];
     days.forEach(d=>{
       if(!isActiveOnDay(p,d)){row.push('–','–');return;}
-      const plan=getPlan(ds(d),p.id);
       const blk=getBlocks(p,d);
-      // ZS (Zu spät): TN ist trotzdem da → echte Einteilung anzeigen, nicht ZS
-      if(plan.abwesenheit&&plan.abwesenheit!=='ZS'){row.push(plan.abwesenheit,plan.abwesenheit);return;}
+      const plan=slotPlan(getPlan(ds(d),p.id),blk);
+      // ZS (Zu spät) / INFO (Information): TN ist trotzdem da → echte Einteilung anzeigen, nicht den Code
+      if(plan.abwesenheit&&!PRESENT_ABS.has(plan.abwesenheit)){row.push(plan.abwesenheit,plan.abwesenheit);return;}
       // Slot-Eintrag (plan.vm/nm) übersteuert immer den geplanten Block (Sport/Schule).
       const vmCell=plan.vm?wsFull(plan.vm):(blk.vmB?blk.vmL:'');
       const nmCell=plan.nm?wsFull(plan.nm):(blk.nmB?blk.nmL:'');
@@ -4023,8 +4041,8 @@ function genWeekPDF(){
   const dayActive=DB.participants
     .filter(p=>{
       if(!isActiveOnDay(p,dayDate)) return false;
-      const pl=getPlan(curDay,p.id);
       const bl=getBlocks(p,dayDate);
+      const pl=slotPlan(getPlan(curDay,p.id),bl);
       const{vm,nm}=slotEff(pl,bl);
       // Individuelle ("Anders")-Codes ebenfalls einschließen; vm===pl.vm schützt vor
       // Absenz-substituierten Slots (slotEff ersetzt abwesende Halbtage durch den Absenzcode).
@@ -4035,11 +4053,13 @@ function genWeekPDF(){
 
   const head2=[['Name','JC','BW','VM  08:15–12:00','NM  13:15–17:00','Abwesenheit','Bemerkung']];
   const body2=dayActive.map(p=>{
-    const plan=getPlan(curDay,p.id);
     const blk=getBlocks(p,dayDate);
+    const plan=slotPlan(getPlan(curDay,p.id),blk);
     const bwJC=p.bewerbenJC||p.jobCoach||'';
     const{vm:vmVal,nm:nmVal}=slotEff(plan,blk);
-    const abs=plan.abwesenheit?(plan.abwesenheitText?`${plan.abwesenheit} – ${plan.abwesenheitText}`:plan.abwesenheit):'';
+    // Abwesenheits-Bemerkung immer zeigen – auch ohne Abwesenheits-Code
+    const absCd=plan.abwesenheit||'', absTx=(plan.abwesenheitText||'').trim();
+    const abs=absCd&&absTx?`${absCd} – ${absTx}`:(absCd||absTx);
     const swLbl=plan.sw==='S.EX'?'Schnupperlehre':'';
     const bemPdf=[swLbl,plan.bemerkung].filter(Boolean).join(' · ');
     return[
@@ -4056,10 +4076,30 @@ function genWeekPDF(){
   const availH=210-TOP-10; // volle Seitenhöhe
   // +2 = 1-zeiliger Header + 1 Sicherheitspuffer
   const rowH=availH/(n2+2);
-  const cp2=Math.min(2.0,Math.max(0.8,rowH*0.24));
-  const fs2=Math.min(9,Math.max(5,Math.floor((rowH-cp2*2)/0.406)));
+  let cp2=Math.min(2.0,Math.max(0.8,rowH*0.24));
+  let fs2=Math.min(9,Math.max(5,Math.floor((rowH-cp2*2)/0.406)));
+  // Abwesenheit (5) und Bemerkung (6) brechen um statt abzuschneiden → Bemerkungen sind
+  // immer ganz lesbar. Mehrzeilige Zeilen werden mitgezählt: Schrift/Abstand so lange
+  // verkleinern, bis Tabelle + 1 Pufferzeile wieder auf eine Seite passen.
+  // VM/NM schmaler (Werkstatt-Kürzel brauchen wenig Platz), Abwesenheit breiter für Bemerkungen.
+  const wSlot=34, w5=58, w6=W-2*mg-(50+12+14+wSlot*2+w5);
+  const tblH=()=>{
+    doc.setFont('helvetica','normal');doc.setFontSize(fs2);
+    const lh=fs2*0.406;
+    let h=2*(lh+2*cp2); // Kopfzeile + Pufferzeile
+    body2.forEach(r=>{
+      const l5=r[5]?doc.splitTextToSize(String(r[5]),w5-2*cp2).length:1;
+      const l6=r[6]?doc.splitTextToSize(String(r[6]),w6-2*cp2).length:1;
+      h+=Math.max(1,l5,l6)*lh+2*cp2;
+    });
+    return h;
+  };
+  while(n2&&tblH()>availH&&(fs2>5||cp2>0.8)){
+    if(fs2>5) fs2=Math.max(5,fs2-0.5);
+    cp2=Math.max(0.8,cp2-0.2);
+  }
   const cs2={0:{cellWidth:50,overflow:'ellipsize',fontStyle:'bold'},1:{cellWidth:12,halign:'center'},2:{cellWidth:14,halign:'center'},
-             3:{cellWidth:43},4:{cellWidth:43},5:{cellWidth:36},6:{cellWidth:'auto'}};
+             3:{cellWidth:wSlot},4:{cellWidth:wSlot},5:{cellWidth:w5,overflow:'linebreak'},6:{cellWidth:'auto',overflow:'linebreak'}};
 
   if(!n2){
     // Keine Werkstatt-/Sport-Einteilung an diesem Tag → Hinweis statt leerer Seite
@@ -4116,10 +4156,10 @@ function genWeekPDF(){
   const moCell=(p,d)=>{
     // Tage ausserhalb des Einsatzzeitraums (vor Eintritt / nach Austritt) → «X»
     if(!isActiveOnDay(p,d)) return 'X';
-    const plan=getPlan(ds(d),p.id), blk=getBlocks(p,d), a=plan.abwesenheit||'';
+    const blk=getBlocks(p,d), plan=slotPlan(getPlan(ds(d),p.id),blk), a=plan.abwesenheit||'';
     const isVMhalf=a==='UA-VM'||a==='KR-VM'||a==='BA-VM'||a==='UN-VM';
     const isNMhalf=a==='UA-NM'||a==='KR-NM'||a==='BA-NM'||a==='UN-NM';
-    const effAbs=(a==='ZS'||HALF_ABS_BASE[a])?'':a;
+    const effAbs=(PRESENT_ABS.has(a)||HALF_ABS_BASE[a])?'':a;
     if(effAbs) return effAbs;                       // Ganztags-/Wochen-Absenz
     if(plan.sw==='S.LW') return 'S.LW';
     if(plan.sw==='S.EX') return 'SL';
@@ -4132,8 +4172,8 @@ function genWeekPDF(){
   // Ist an diesem Tag ein individueller ("Anders")-Code aktiv? (für violette PDF-Zelle)
   const moDayIndiv=(p,d)=>{
     if(!isActiveOnDay(p,d)) return false;
-    const plan=getPlan(ds(d),p.id), a=plan.abwesenheit||'';
-    if((a==='ZS'||HALF_ABS_BASE[a])?false:!!a) return false;   // Ganztags-/Wochen-Absenz
+    const plan=slotPlan(getPlan(ds(d),p.id),getBlocks(p,d)), a=plan.abwesenheit||'';
+    if((PRESENT_ABS.has(a)||HALF_ABS_BASE[a])?false:!!a) return false;   // Ganztags-/Wochen-Absenz
     if(plan.sw==='S.LW'||plan.sw==='S.EX') return false;
     const vmHalf=a==='UA-VM'||a==='KR-VM'||a==='BA-VM'||a==='UN-VM';
     const nmHalf=a==='UA-NM'||a==='KR-NM'||a==='BA-NM'||a==='UN-NM';
