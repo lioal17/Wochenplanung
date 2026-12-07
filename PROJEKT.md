@@ -169,13 +169,13 @@ Einheitliches Schema (wie Absenz-Codes): **Basis = ganzer Tag**, `-VM` = Vormitt
 
 ### 3.3 Absenz-Codes (`ABS`)
 `BA`, `BA-NM`, `BA-VM`, `BA-W` (Bezahlte Absenz / -Nachmittag / -Vormittag / ganze Woche),
-`FE`, `FE-W` (Ferien / Ferien ganze Woche),
+`FE`, `FE-W` (Ferien / Ferien ganze Woche), `INFO` (Information),
 `KR`, `KR-NM`, `KR-VM`, `KR-W` (Krank / halbtags / ganze Woche),
 `MI` (Militär/Zivilschutz), `PA` (Praktikum), `SL` (Schnupperlehre),
 `UA`, `UA-NM`, `UA-VM`, `UA-W` (Unbezahlte Absenz / halbtags / ganze Woche),
 `UN`, `UN-NM`, `UN-VM`, `UN-W` (Unfall / halbtags / ganze Woche), `ZS` (Zu spät).
 
-- **Kein eCase-Auftrag:** `SL` (Schnupperlehre/-tag) und `PA` (Praktikum) erzeugen
+- **Kein eCase-Auftrag:** `SL` (Schnupperlehre/-tag), `PA` (Praktikum) und `INFO` (Information) erzeugen
   **keinen** offenen eCase-Eintrag (weder im Tages-/Wochenplan, im Badge noch im Monatsplan).
 
 - **eCase-Badges (global, seit 10.07.2026):** Wochenplan **und** Monatsübersicht speisen ihr
@@ -187,8 +187,13 @@ Einheitliches Schema (wie Absenz-Codes): **Basis = ganzer Tag**, `-VM` = Vormitt
   (identisch zum Badge, nach TN gefiltert). Quittiert wird ausschließlich im Wochenplan bzw.
   in der Monatsübersicht.
 
-- **Halbtags-Absenzen** (`SOFT_ABS`): ZS, UA-VM/NM, KR-VM/NM, BA-VM/NM, UN-VM/NM –
+- **Halbtags-Absenzen** (`SOFT_ABS`): ZS, INFO, UA-VM/NM, KR-VM/NM, BA-VM/NM, UN-VM/NM –
   Werkstatt-Einteilung des nicht betroffenen Slots bleibt möglich.
+- **Anwesend-Codes** (`PRESENT_ABS`): `ZS` und `INFO` – TN ist da, beide Slots bleiben planbar,
+  keine Absenz-Stunden. `INFO` erscheint im Monatsrapport nur in den Bemerkungen
+  («Bemerkung · Information»), ohne Absenz-Code, ohne Kachel, ohne eCase.
+- **Abwesenheits-Bemerkung** (`abwesenheitText`) erscheint auf der PDF-Tagesübersicht
+  (Wochenplan S. 2) auch ohne Code und bricht um statt abgeschnitten zu werden.
 - **Wochencodes** BA-W / FE-W / KR-W / UA-W / UN-W: nur am **Montag** einsteuerbar, füllen
   automatisch Mo–Fr (5 Tage); Entfernen löscht die ganze Woche. Nur `UA`/`UA-W` gelten im
   Monatsrapport als **unbezahlt** – `UA-VM`/`UA-NM` (Halbtag) sowie alle übrigen Absenz-Codes
@@ -271,6 +276,10 @@ Werkstatt-Code) > geplanter Block (Schule/Sport) > Lernwerkstatt (Default).**
 Ganztags-Absenzen sperren beide Slots. D. h. ein fixer Sporttermin (oder Schultag) wird
 angezeigt, **nur solange** für diesen Halbtag keine Absenz und keine manuelle Einteilung
 vorliegt – die Tagesplanung hat immer Vorrang vor dem hinterlegten Sporttermin.
+**Ausnahme Schule vor Sport:** Ein manuell gespeichertes `Sport` im NM-Slot übersteuert
+**keinen** geplanten Schul-Nachmittag (S, DAZ, FöA, DK, IKPC). `slotPlan()` blendet es beim
+Lesen aus (Ansichten, PDFs, Monatsrapport, Zählung); auf Schul-Nachmittagen fehlt die
+Sport-Option im Dropdown. In `getBlocks()` hat Schule ohnehin Vorrang vor dem Sporttermin.
 
 ### 5.4 Weitere Helfer
 - `neoCountForDay` – zählt Neophyten-Einteilung max. 1× pro TN/Tag.
