@@ -1590,7 +1590,7 @@ const AUTO_BEM = {
   FE:'Ferien','FE-W':'Ferien ganze Woche',KR:'Krank','KR-VM':'Krank Vormittag','KR-NM':'Krank Nachmittag','KR-W':'Krank ganze Woche',
   UN:'Unfall','UN-VM':'Unfall Vormittag','UN-NM':'Unfall Nachmittag','UN-W':'Unfall ganze Woche',
   UA:'Unbezahlte Absenz','UA-VM':'Unbezahlte Absenz Vormittag','UA-NM':'Unbezahlte Absenz Nachmittag','UA-W':'Unbezahlte Absenz ganze Woche',
-  MI:'Militär/Zivilschutz',SL:'Schnupperlehre',INFO:'Information',
+  MI:'Militär/Zivilschutz',SL:'Schnupperlehre',INFO:'Information',ZS:'Zu spät',
 };
 
 // Schule-Code – zentrale Quelle für Bildschirm + PDF
@@ -3256,8 +3256,8 @@ function getRptRows(p,year,month){
     }
     // Individueller ("Anders")-Werkstatt-Code wird wie jeder Standard-Werkstattcode behandelt:
     // VM = 4h, NM = 4h, ganzer Tag = 8h (siehe az oben) – sein Freitext erscheint NICHT in der Bemerkung.
-    // INFO (Information): keine Absenz, nur Hinweis in den Bemerkungen
-    if(rawAbs==='INFO') bem=bem?bem+' · '+AUTO_BEM.INFO:AUTO_BEM.INFO;
+    // ZS (Zu spät) / INFO (Information): keine Absenz, nur Hinweis in den Bemerkungen
+    if(PRESENT_ABS.has(rawAbs)) bem=bem?bem+' · '+AUTO_BEM[rawAbs]:AUTO_BEM[rawAbs];
     // Manuelle Abwesenheits-Bemerkung hat immer Vorrang / wird immer angehängt
     if(absTxt) bem=absTxt+(bem&&bem!==absTxt?' · '+bem:'');
     return{tag:d.getDate(),dow:WD[d.getDay()],az,as,ac,bem,school:isSchoolDay,
