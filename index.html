@@ -642,6 +642,9 @@ input,select,textarea{font-family:inherit}
             <button class="btn btn-secondary" onclick="copyPrevDay()" title="Werkstatt-Einteilung des Vortags in den gewählten Tag übernehmen (nur leere Felder)">
               📋 Tagesplan kopieren
             </button>
+            <button class="btn btn-secondary" onclick="setWeekFerien()" title="Ferien Mo–Fr der angezeigten Woche für alle TN (ausser KR/UN-Tage und Praktikum)">
+              🏖 Ferien (Woche)
+            </button>
             <button class="btn btn-danger" onclick="clearCurrentDay()" title="Alle Einträge des aktuellen Tages löschen">
               🗑 Alle Einträge löschen
             </button>
@@ -2492,6 +2495,38 @@ function copyPrevDay(){
   if(!srcHas){ toast(`⚠ Vortag (${srcLbl}) hat keine Werkstatt-Einteilung`,'t-warn'); return; }
   if(n) saveDB();
   toast(`📋 Tagesplan von ${srcLbl} übernommen (${n} Halbtage)`,'t-ok');
+  _pSortDay=null; renderPlan();
+}
+
+// Ferien-Knopf: setzt für die angezeigte Woche (Mo–Fr) bei allen TN Ferien, auch an
+// Schultagen (Absenz schlägt Schule im Monatsrapport). Ausgespart: Tage mit KR- oder
+// UN-Code (KR, KR-VM, KR-NM, KR-W, UN, …) und Praktikum / Praktikum+Lehrstelle.
+// Ganze Woche frei → FE-W, sonst FE je Tag (damit das Entfernen eines Wochen-Codes
+// keinen KR/UN-Tag mitlöscht). Geschrieben wird nur die Absenz; Einteilung,
+// Bemerkung und eCase bleiben, damit nach dem Entfernen der Ferien alles wieder da ist.
+function setWeekFerien(){
+  const{y,w}=curWeek;
+  const days=weekDays(y,w);
+  const keepAbs=c=>/^(KR|UN)(-|$)/.test(c||'');
+  const jobs=[];
+  DB.participants.forEach(p=>{
+    if(p.status==='praktikum'||p.status==='prklehr') return;
+    const tgt=days.filter(d=>isActiveOnDay(p,d)&&!keepAbs(getPlan(ds(d),p.id).abwesenheit));
+    if(tgt.length) jobs.push({p,tgt,code:tgt.length===days.length?'FE-W':'FE'});
+  });
+  const d0=days[0], d4=days[4];
+  const range=`${pad(d0.getDate())}.${pad(d0.getMonth()+1)}. – ${pad(d4.getDate())}.${pad(d4.getMonth()+1)}.${d4.getFullYear()}`;
+  if(!jobs.length){ toast(`⚠ KW ${pad(w)}: keine TN für Ferien`,'t-warn'); return; }
+  if(!confirm(`Ferien für KW ${pad(w)} (${range}) bei ${jobs.length} TN setzen?\n\nKR-/UN-Tage und Praktikum bleiben unverändert.\nAndere Absenzen dieser Woche werden durch Ferien ersetzt.`)) return;
+  let n=0;
+  jobs.forEach(({p,tgt,code})=>tgt.forEach(d=>{
+    const dstr=ds(d);
+    if(!DB.plans[dstr]) DB.plans[dstr]={};
+    DB.plans[dstr][p.id]={...getPlan(dstr,p.id),abwesenheit:code};
+    n++;
+  }));
+  saveDB();
+  toast(`🏖 Ferien KW ${pad(w)} gesetzt (${jobs.length} TN, ${n} Tage)`,'t-ok');
   _pSortDay=null; renderPlan();
 }
 
