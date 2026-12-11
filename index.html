@@ -639,7 +639,7 @@ input,select,textarea{font-family:inherit}
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:6px">
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-secondary" onclick="copyPrevDay()" title="Werkstatt-Einteilung des Vortags in den gewählten Tag übernehmen (nur leere Felder)">
+            <button class="btn btn-secondary" onclick="copyPrevDay()" title="Werkstatt-Einteilung des Vortags in den gewählten Tag übernehmen (überschreibt vorhandene Werkstattcodes)">
               📋 Tagesplan kopieren
             </button>
             <button class="btn btn-secondary" onclick="setWeekFerien()" title="Ferien Mo–Fr der angezeigten Woche für alle TN (ausser KR/UN-Tage und Praktikum)">
@@ -2460,7 +2460,8 @@ function goToday(){
 
 // Tagesplan kopieren: übernimmt die Werkstatt-Einteilung (VM/NM) des vorherigen Werktags
 // (Montag → Freitag der Vorwoche) in den gewählten Tag. Nur Werkstatt, keine Absenzen,
-// Bemerkungen, eCase oder Schnupperwoche. Bereits gefüllte Felder bleiben stehen.
+// Bemerkungen, eCase oder Schnupperwoche. Vorhandene Werkstattcodes am Zieltag werden durch
+// den Vortagscode ersetzt; hat der Vortag im Halbtag keinen Code, bleibt der Zieltag unverändert.
 // Teilnehmer-Tags (Schule/Kurse/Sport/Praktikum) gelten je Tag: Ein am Vortag gesperrter
 // Halbtag wird nicht übernommen (bleibt leer), ein am Zieltag gesperrter nicht beschrieben.
 function copyPrevDay(){
@@ -2484,7 +2485,7 @@ function copyPrevDay(){
       const val=(!blkS&&!absSrc[sl])?(src[sl]||''):'';
       if(!val) return;
       srcHas=true;
-      if(blkT||absTgt[sl]||tgt[sl]) return;
+      if(blkT||absTgt[sl]||tgt[sl]===val) return;
       patch[sl]=val;
     });
     if(!Object.keys(patch).length) return;
