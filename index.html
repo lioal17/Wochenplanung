@@ -639,8 +639,8 @@ input,select,textarea{font-family:inherit}
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:6px">
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-secondary" onclick="copyPrev()" title="Alle Einträge der Vorwoche in die aktuelle Woche kopieren">
-              📋 Vorwoche kopieren
+            <button class="btn btn-secondary" onclick="copyPrevDay()" title="Werkstatt-Einteilung des Vortags in den gewählten Tag übernehmen (nur leere Felder)">
+              📋 Tagesplan kopieren
             </button>
             <button class="btn btn-danger" onclick="clearCurrentDay()" title="Alle Einträge des aktuellen Tages löschen">
               🗑 Alle Einträge löschen
@@ -2150,6 +2150,16 @@ function dayParticipants(dateStr){
     });
 }
 
+// Welche Halbtage belegt eine Absenz? ZS/INFO lassen beide frei, …-VM/-NM nur den
+// jeweiligen Halbtag, alle übrigen Codes den ganzen Tag.
+function absSlots(code){
+  const absent=!!code && !SOFT_ABS.includes(code);
+  return {
+    vm: absent || code==='UA-VM' || code==='KR-VM' || code==='BA-VM' || code==='UN-VM',
+    nm: absent || code==='UA-NM' || code==='KR-NM' || code==='BA-NM' || code==='UN-NM',
+  };
+}
+
 function renderDayPlan(){
   const date = pd(curDay);
   const area = document.getElementById('planArea');
@@ -2176,10 +2186,8 @@ function renderDayPlan(){
     const absCode = plan.abwesenheit||'';
     // ZS (Zu spät) und TZ (Teilzeit): TN ist trotzdem (teilweise) da → Einteilung bleibt möglich
     // UA-VM / UA-NM: nur halbtags absent, jeweiliger Slot gesperrt, anderer bleibt planbar
-    const softAbs = SOFT_ABS.includes(absCode);
-    const absent  = !!absCode && !softAbs;
-    const vmAbsent = absent || absCode==='UA-VM' || absCode==='KR-VM' || absCode==='BA-VM' || absCode==='UN-VM';
-    const nmAbsent = absent || absCode==='UA-NM' || absCode==='KR-NM' || absCode==='BA-NM' || absCode==='UN-NM';
+    const absent  = !!absCode && !SOFT_ABS.includes(absCode);
+    const {vm:vmAbsent, nm:nmAbsent} = absSlots(absCode);
     const pid    = p.id;
 
     // Row class – bei Absenz keine Einfärbung
@@ -2447,35 +2455,44 @@ function goToday(){
 }
 
 
-function copyPrev(){
-  let{y,w}=curWeek; let pw=w-1,py=y;
-  if(pw<1){py--;pw=maxWeek(py);}
-  const cur=weekDays(y,w), prv=weekDays(py,pw);
-  let n=0;
-  cur.forEach((d,i)=>{
-    const cd=ds(d),pd2=ds(prv[i]);
-    if(!DB.plans[pd2]) return;
-    if(!DB.plans[cd]) DB.plans[cd]={};
-    Object.entries(DB.plans[pd2]).forEach(([pid,data])=>{
-      const p=DB.participants.find(x=>x.id===pid);
-      // Praktikum / Prak+Lehr-Teilnehmer werden nie kopiert (fixiert)
-      if(p&&(p.status==='praktikum'||p.status==='prklehr')) return;
-      const ex=DB.plans[cd][pid];
-      if(ex&&(ex.vm||ex.nm)) return;
-      const newEntry={...data,abwesenheit:'',abwesenheitText:'',ecaseEntered:false,bemerkung:''};
-      // Gesperrte Slots (Schultage, Sport) aus Vorwoche und aktueller Woche löschen
-      if(p){
-        const blkPrv=getBlocks(p,prv[i]);
-        const blkCur=getBlocks(p,cur[i]);
-        if(blkPrv.vmB||blkCur.vmB) newEntry.vm='';
-        if(blkPrv.nmB||blkCur.nmB) newEntry.nm='';
-      }
-      if(!newEntry.vm&&!newEntry.nm) return;
-      DB.plans[cd][pid]=newEntry;
-      n++;
+// Tagesplan kopieren: übernimmt die Werkstatt-Einteilung (VM/NM) des vorherigen Werktags
+// (Montag → Freitag der Vorwoche) in den gewählten Tag. Nur Werkstatt, keine Absenzen,
+// Bemerkungen, eCase oder Schnupperwoche. Bereits gefüllte Felder bleiben stehen.
+// Teilnehmer-Tags (Schule/Kurse/Sport/Praktikum) gelten je Tag: Ein am Vortag gesperrter
+// Halbtag wird nicht übernommen (bleibt leer), ein am Zieltag gesperrter nicht beschrieben.
+function copyPrevDay(){
+  if(!curDay) return;
+  const tgtDate=pd(curDay);
+  const srcDate=new Date(tgtDate);
+  do{ srcDate.setDate(srcDate.getDate()-1); }while(isWE(srcDate));
+  const srcDay=ds(srcDate);
+  const srcLbl=`${WD[srcDate.getDay()]} ${pad(srcDate.getDate())}.${pad(srcDate.getMonth()+1)}.`;
+  let n=0, srcHas=false;
+  dayParticipants(curDay).forEach(p=>{
+    // Praktikum / Prak+Lehr-Teilnehmer werden nie kopiert (fixiert)
+    if(p.status==='praktikum'||p.status==='prklehr') return;
+    const src=slotPlan(getPlan(srcDay,p.id),getBlocks(p,srcDate));
+    const tgt=getPlan(curDay,p.id);
+    const blkSrc=getBlocks(p,srcDate), blkTgt=getBlocks(p,tgtDate);
+    const absSrc=absSlots(src.abwesenheit||''), absTgt=absSlots(tgt.abwesenheit||'');
+    const patch={};
+    ['vm','nm'].forEach(sl=>{
+      const blkS=sl==='vm'?blkSrc.vmB:blkSrc.nmB, blkT=sl==='vm'?blkTgt.vmB:blkTgt.nmB;
+      const val=(!blkS&&!absSrc[sl])?(src[sl]||''):'';
+      if(!val) return;
+      srcHas=true;
+      if(blkT||absTgt[sl]||tgt[sl]) return;
+      patch[sl]=val;
     });
+    if(!Object.keys(patch).length) return;
+    if(!DB.plans[curDay]) DB.plans[curDay]={};
+    DB.plans[curDay][p.id]={...tgt,...patch};
+    n+=Object.keys(patch).length;
   });
-  saveDB(); toast(`📋 Vorwoche kopiert (${n} Einträge)`,'t-ok'); renderPlan();
+  if(!srcHas){ toast(`⚠ Vortag (${srcLbl}) hat keine Werkstatt-Einteilung`,'t-warn'); return; }
+  if(n) saveDB();
+  toast(`📋 Tagesplan von ${srcLbl} übernommen (${n} Halbtage)`,'t-ok');
+  _pSortDay=null; renderPlan();
 }
 
 function clearCurrentDay(){
